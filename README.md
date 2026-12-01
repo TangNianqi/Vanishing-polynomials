@@ -6,7 +6,7 @@ $$
 \Lambda(x)=\prod_{a\in E}(x-a)
 $$
 
-This algorith has a complexity of $O(2^m\log(2^{\tau}))$, where $\tau$ is the smallest integer such that $2^{\tau} \geq |E|$.
+This algorithm has a complexity of $O(2^m\log(2^{\tau}))$, where $\tau$ is the smallest integer such that $2^{\tau} \geq |E|$.
 
 The project also provides an implementation of the **Lin–Chung–Han (LCH) novel polynomial basis FFT/IFFT**, which is used as a building block by the algorithm.
 

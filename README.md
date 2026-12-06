@@ -18,6 +18,7 @@ The project also provides an implementation of the **Lin–Chung–Han (LCH) nov
 - **LCH FFT / IFFT**: transforms polynomials of degree $<2^\mu$ in the $\hat{\mathbb{X}}$ basis in $O(N\log N)$, including the shifted form $F[i]=f(\omega_i+\omega_\beta)$.
 - **Extended IFFT**: recovers $2^\mu+1$ coefficients for polynomials of degree $\le 2^\mu$.
 - **FWHT-accelerated vanishing polynomial**: splits the point set $E$ into blocks of size $2^\tau$ and multiplies in the logarithm domain using FWHT — overall $O(N\log 2^{\tau})$ with $N=2^m$.
+- **Two interchangeable implementations**: `compute_Lambdax_by_FWHT` (v0, reference) and `compute_Lambdax_by_FWHT_v1` (v1, optimized — keeps the per-block arithmetic in the Hadamard domain and needs only one inverse FWHT). Both return identical coefficients.
 - **Randomized self-tests** for the FFT/IFFT pair and the vanishing-polynomial routine.
 
 ---
@@ -113,6 +114,8 @@ int main(void){
 
 > **Note:** the returned coefficients are expressed in the **novel polynomial basis** $\bar{X}$, not in the standard monomial basis. Use `substitution_bar_X(Lambdax, size, beta)` to evaluate the polynomial; do not substitute $x^{\text{index}}$ directly.
 
+> **Faster variant:** `compute_Lambdax_by_FWHT_v1(Lambdax, E, size)` returns exactly the same coefficients with fewer transforms. See [Two Implementations: v0 and v1](#two-implementations-v0-and-v1).
+
 ---
 
 ## API Overview
@@ -148,9 +151,13 @@ Global parameters are defined in `include/GF.h`:
 
 | Function | Description |
 |---|---|
-| `init_FWHT(void)` | Precomputes the $\hat{L}$ tables; requires `init_GF()` |
-| `compute_Lambdajx_by_FWHT(Lambdajx, E_j, size, tau, j)` | Computes a single block $\Lambda_j(x)$; `Lambdajx` needs $2^\tau+1$ elements |
-| `compute_Lambdax_by_FWHT(Lambdax, E, size)` | Computes the full $\Lambda(x)$; `Lambdax` needs `size + 1` elements; coefficients are given in the $\bar{X}$ basis |
+| `init_FWHT(void)` | Precomputes the $\hat{L}$ and $\hat{L}_\tau$ tables (`hat_L`, `hat_L_tau`); requires `init_GF()` |
+| `compute_Lambdajx_by_FWHT(Lambdajx, E_j, size, tau, j)` | Computes a single block $\Lambda_j(x)$ (v0 helper); `Lambdajx` needs $2^\tau+1$ elements |
+| `compute_log_eval_Lambdajx_by_FWHT(hat_W, E_j, size, tau, j)` | Returns the Hadamard-domain product $\widehat{T_j}\cdot\widehat{L}_j$ of block $j$ (v1 helper); `hat_W` needs $2^\tau$ elements |
+| `compute_Lambdax_by_FWHT(Lambdax, E, size)` | Computes the full $\Lambda(x)$ (v0, reference); coefficients are given in the $\bar{X}$ basis |
+| `compute_Lambdax_by_FWHT_v1(Lambdax, E, size)` | Computes the full $\Lambda(x)$ (v1, optimized); same coefficients as v0, about 1.4–2.6× faster |
+
+For `Lambdax`, see the buffer note under [Known Limitations](#known-limitations).
 
 ---
 
@@ -183,10 +190,45 @@ Overall complexity is $O(N\log 2^{\tau})$ with $N=2^m$.
 
 ---
 
+## Two Implementations: v0 and v1
+
+The library ships two interchangeable implementations of $\Lambda(x)=\prod_{a\in E}(x-a)$.
+
+| | `compute_Lambdax_by_FWHT` (v0) | `compute_Lambdax_by_FWHT_v1` (v1) |
+|---|---|---|
+| Role | reference implementation | optimized implementation |
+| Work per block | FWHT, inverse FWHT, `IFFT_bar_X`, `FFT_bar_X` | one FWHT only |
+| Combining blocks | pointwise multiplication of the evaluations | summation of the Hadamard-domain products |
+| Final step | one (extended) IFFT | one inverse FWHT + one IFFT |
+| Output | coefficients in the $\bar{X}$ basis | identical coefficients |
+
+**Why v1 is faster.** The FWHT is linear and the logarithm of a product is the sum of the logarithms. Instead of inverting every block back to the evaluation domain (as v0 does), v1 keeps the per-block quantity in the Hadamard domain:
+
+1. For every block $j$, `compute_log_eval_Lambdajx_by_FWHT` returns the Hadamard-domain product $\widehat{T_j}\cdot\widehat{L}_j$, where $\widehat{L}_j$ is the precomputed transform of $\log(\omega_l+\omega_{j\cdot 2^\tau})$ stored in `hat_L_tau`.
+2. The products are accumulated element-wise: $\sum_j \widehat{T_j}\cdot\widehat{L}_j$.
+3. A **single** inverse FWHT of the accumulated vector yields $\sum_j\log\Lambda_j(\omega_i)=\log\Lambda(\omega_i)$ on the $2^\tau$ evaluation points.
+4. After exponentiating, the positions that are roots of $\Lambda$ (elements of $E$ inside the first block) are set to zero, and one `IFFT_bar_X` recovers the coefficients.
+
+Only one transform per block is required, so v1 replaces the three additional transforms per block of v0 with a single global inverse FWHT.
+
+**Retaining v0.** v0 is intentionally kept: it is the straightforward reference implementation and serves as an independent cross-check. Both functions return exactly the same coefficients — verified on thousands of random point sets, including the full-block edge cases $|E| = 2^\tau$.
+
+Indicative speed-up of v1 over v0 (GCC 15.1.0, `-O2`, 3,000 calls per row):
+
+| $\lvert E\rvert$ | v0 | v1 | speed-up |
+|---|---|---|---|
+| 64  | 0.023 s | 0.009 s | 2.56× |
+| 128 | 0.030 s | 0.017 s | 1.76× |
+| 200 | 0.078 s | 0.043 s | 1.81× |
+| 255 | 0.082 s | 0.058 s | 1.41× |
+
+---
+
 ## Known Limitations
 
 - `init_GF()` **must** be called first; the `vanishing_poly` module additionally requires `init_FWHT()`.
-- `compute_Lambdax_by_FWHT` requires `0 <= size < GFSIZE`. When `size >= GFSIZE` the function returns immediately (leaving `Lambdax` zeroed) without performing any computation.
+- Both `compute_Lambdax_by_FWHT` and `compute_Lambdax_by_FWHT_v1` require `0 <= size < GFSIZE`. When `size >= GFSIZE` they return immediately (leaving `Lambdax` zeroed) without performing any computation.
+- Both implementations write up to $2^\tau$ coefficients internally, and `Lambdax[2^\tau]` is used when `size == 2^\tau`. Allocate `Lambdax` with `GFSIZE + 1` elements (as the tests do), not exactly `size + 1`.
 - `extended_IFFT_bar_X` requires `mu <= m-1`.
 - Inside `compute_Lambdajx_by_FWHT`, the branch with `size == 2^tau` additionally requires `tau < m`.
 - All elements of `E` must be distinct.

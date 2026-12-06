@@ -20,6 +20,16 @@ void compute_Lambdajx_by_FWHT(GFNUM *Lambdajx, GFNUM *E_j, int size, int tau, in
 
 //compute the \Lambdax such that \Lambda(x) = \prod_{a\in E}(x - a). 
 //size = |E| = deg(Lambda(x)) <= (1 << tau)
+//Lambdax needs (2^{\tau} + 1) spaces.
 void compute_Lambdax_by_FWHT(GFNUM *Lambdax, GFNUM *E, int size);
 
+//compute the logarithm evaluations of \Lambda_j(x) at P_0 before inverse FWHT, where \Lambda_j(x) = \prod_{a\in E_j}(x - a).
+//size = |E_j|
+//log_eval_Lambdajx needs (2^{\tau}) spaces.
+void compute_log_eval_Lambdajx_by_FWHT(GFNUM *log_eval_Lambdajx, GFNUM *E_j, int size, int tau, int j);
+
+//compute the \Lambdax such that \Lambda(x) = \prod_{a\in E}(x - a). 
+//size = |E| = deg(Lambda(x)) <= (1 << tau)
+//Lambdax needs (2^{\tau} + 1) spaces.
+void compute_Lambdax_by_FWHT_v1(GFNUM *Lambdax, GFNUM *E, int size);
 #endif
